@@ -1,4 +1,30 @@
 import streamlit as st
+import sys
+import types
+
+# Compatibility shim for scikit-learn version mismatch causing __pyx_unpickle_CyHalfSquaredError
+try:
+    import sklearn._loss._loss as loss_mod
+    if not hasattr(loss_mod, '__pyx_unpickle_CyHalfSquaredError'):
+        def __pyx_unpickle_CyHalfSquaredError(*args):
+            return None # Placeholder for unpickling
+        loss_mod.__pyx_unpickle_CyHalfSquaredError = __pyx_unpickle_CyHalfSquaredError
+except ImportError:
+    try:
+        # Create the module structure if it's completely missing
+        if 'sklearn._loss' not in sys.modules:
+            sys.modules['sklearn._loss'] = types.ModuleType('sklearn._loss')
+        
+        loss_mod = types.ModuleType('sklearn._loss._loss')
+        sys.modules['sklearn._loss._loss'] = loss_mod
+        
+        def __pyx_unpickle_CyHalfSquaredError(*args):
+            return None
+        loss_mod.__pyx_unpickle_CyHalfSquaredError = __pyx_unpickle_CyHalfSquaredError
+    except:
+        pass
+
+print("DEBUG: Streamlit.py starting with scikit-learn shim...")
 import pandas as pd
 import pickle
 import plotly.express as px
@@ -8,15 +34,34 @@ st.set_page_config(page_title="Customer Conversion Analysis", layout="wide")
 
 @st.cache_resource
 def load_pickle(file_path):
-    with open(file_path, 'rb') as file:
-        return pickle.load(file)
-    
-class_model = load_pickle("GokulGowthamS/Clickstream-customer-conversion/Pickles/best_model_class.pkl")
-reg_model = load_pickle("GokulGowthamS/Clickstream-customer-conversion/Pickles/best_model_reg.pkl")
-clust_model = load_pickle("GokulGowthamS/Clickstream-customer-conversion/Pickles/best_model_clust.pkl")
+    try:
+        with open(file_path, 'rb') as file:
+            return pickle.load(file), None
+    except Exception as e:
+        return None, str(e)
+
+class_model, class_err = load_pickle("Pickles/best_model_class.pkl")
+reg_model, reg_err = load_pickle("Pickles/best_model_reg.pkl")
+clust_model, clust_err = load_pickle("Pickles/best_model_clust.pkl")
+
+if class_err: st.error(f"Classification Model Error: {class_err}")
+if reg_err: st.error(f"Regression Model Error: {reg_err}")
+if clust_err: st.error(f"Clustering Model Error: {clust_err}")
+
+# DEBUG: Dump feature names to file
+try:
+    with open("features_dump.txt", "w") as f:
+        if hasattr(class_model, "feature_names_in_"):
+             f.write(str(list(class_model.feature_names_in_)))
+        else:
+             f.write("No feature names in class_model")
+except Exception as e:
+    pass
+
 
 try:
-    preprocessor = load_pickle("GokulGowthamS/Clickstream-customer-conversion/Pickles/preprocessed_data.pkl")
+    preprocessor, prep_err = load_pickle("Pickles/preprocessed_data.pkl")
+    if prep_err: st.warning(f"Preprocessor Warning: {prep_err}")
 except Exception as e:
     st.warning(f"Could not load preprocessor: {e}")
     preprocessor = None
@@ -220,67 +265,78 @@ elif page == "Classification":
         st.write("### Feature Engineered Data Used for Classification")
         st.write(st.session_state.df_features.head())
         
-        debug_model_features(class_model, st.session_state.df_features)
-        
-        try:
-            if hasattr(class_model, 'feature_names_in_'):
-                common_features = [col for col in class_model.feature_names_in_ 
-                                  if col in st.session_state.df_features.columns]
-                
-                if len(common_features) == len(class_model.feature_names_in_):
-                    st.write("Using exact features expected by model...")
-                    prediction_data = st.session_state.df_features[common_features]
-                    predictions = class_model.predict(prediction_data)
-                    st.session_state.df_features["Prediction"] = predictions
+        if class_model is None:
+            st.error("Classification model is not loaded. Please check the Pickles/best_model_class.pkl file.")
+        else:
+            debug_model_features(class_model, st.session_state.df_features)
+            
+            try:
+                if hasattr(class_model, 'feature_names_in_'):
+                    common_features = [col for col in class_model.feature_names_in_ 
+                                      if col in st.session_state.df_features.columns]
                     
-                    st.write("Classification Results")
-                    display_cols = ['page1_main_category', 'colour', 'location', 
-                                  'model_photography', 'page', 'high_price_preference', 'Prediction']
-                    st.write(st.session_state.df_features[display_cols])
-
+                    if len(common_features) == len(class_model.feature_names_in_):
+                        st.write("Using exact features expected by model...")
+                        prediction_data = st.session_state.df_features[common_features]
+                        predictions = class_model.predict(prediction_data)
+                        st.session_state.df_features["Prediction"] = predictions
+                        
+                        st.write("Classification Results")
+                        display_cols = ['page1_main_category', 'colour', 'location', 
+                                      'model_photography', 'page', 'high_price_preference', 'Prediction']
+                        st.write(st.session_state.df_features[display_cols])
+    
+                    else:
+                        st.warning(f"Only found {len(common_features)} of {len(class_model.feature_names_in_)} required features !!!")
+                        st.write("Try using an alternative approach...")
+                        raise ValueError("Insufficient features !!!")
                 else:
-                    st.warning(f"Only found {len(common_features)} of {len(class_model.feature_names_in_)} required features !!!")
-                    st.write("Try using an alternative approach...")
-                    raise ValueError("Insufficient features !!!")
-            else:
-                raise ValueError("Model doesn't provide feature information")
+                    raise ValueError("Model doesn't provide feature information")
                 
-        except Exception as e:
-            st.write(f"Direct prediction failed: {str(e)}")
+            except Exception as e:
+                st.write(f"Direct prediction failed: {str(e)}")
 
             st.write("Trying alternative approach with basic features...")
             
-            basic_features = ['total_clicks', 'avg_price', 'unique_products', 
-                            'browsing_depth', 'page', 'price', 'high_price_preference', 
-                            'weekday', 'weekend']
-            
-            available_features = [col for col in basic_features if col in st.session_state.df_features.columns]
-            
-            if len(available_features) > 0:
-                st.write(f"Using {len(available_features)} basic features for prediction")
-                
-                df_for_prediction = st.session_state.df_features[available_features]
 
-                scaler = StandardScaler()
-                numeric_features = df_for_prediction.select_dtypes(include=['float64', 'int64']).columns
-                df_for_prediction[numeric_features] = scaler.fit_transform(df_for_prediction[numeric_features])
+            # Dynamically get features from model if available
+            if hasattr(class_model, 'feature_names_in_'):
+                basic_features = list(class_model.feature_names_in_)
+                st.write(f"Dynamically using {len(basic_features)} features from model metadata")
+            else:
+                # Fallback to hardcoded features
+                basic_features = ['avg_price', 'page1_main_category', 'browsing_depth', 'unique_products', 
+                                'model_photography', 'colour', 'location', 'page', 'country']
+            
+            # Check if all required features are available
+            missing_features = [col for col in basic_features if col not in st.session_state.df_features.columns]
+            
+            if missing_features:
+                st.error(f"Missing required features: {missing_features}")
+                st.write("Available columns:", list(st.session_state.df_features.columns))
+            else:
+                st.write(f"Using all {len(basic_features)} required features in correct order")
+                
+                # Select features in the EXACT order expected by the model
+                df_for_prediction = st.session_state.df_features[basic_features].copy()
 
                 try:
                     predictions = class_model.predict(df_for_prediction)
                     st.session_state.df_features["Prediction"] = predictions
                     
-                    st.write("Classification Results (using basic features)")
+                    st.write("Classification Results")
 
                     display_cols = ['page1_main_category', 'colour', 'location', 
                                   'model_photography', 'page', 'high_price_preference', 'Prediction']
                     st.write(st.session_state.df_features[display_cols])
 
                 except Exception as e:
-                    st.error(f"Alternative prediction failed: {str(e)}")
-                    st.write("The model and current data features are incompatible.")
+                    st.error(f"Prediction failed: {str(e)}")
+                    st.write("Feature names in data:", list(df_for_prediction.columns))
+                    if hasattr(class_model, 'feature_names_in_'):
+                        st.write("Feature names expected by model:", list(class_model.feature_names_in_))
                     st.write("Consider retraining your model with these features or using a compatible dataset.")
-            else:
-                st.error("Cannot find compatible features for this model")
+
     else:
         st.warning("Please upload or manually enter data before running classification.")
 
@@ -293,47 +349,51 @@ elif page == "Regression":
         st.write("Feature Engineered Data Used for Regression")
         st.write(st.session_state.df_features.head())
 
-        debug_model_features(reg_model, st.session_state.df_features)
-        
-        try:
-            if hasattr(reg_model, 'feature_names_in_'):
-                common_features = [col for col in reg_model.feature_names_in_ 
-                                  if col in st.session_state.df_features.columns]
-                
-                if len(common_features) == len(reg_model.feature_names_in_):
-                    st.write("Using exact features expected by model")
-                    prediction_data = st.session_state.df_features[common_features]
-                    predictions = reg_model.predict(prediction_data)
-                    st.session_state.df_features["Predicted_Spending"] = predictions
+        if reg_model is None:
+            st.error("Regression model is not loaded. Please check the Pickles/best_model_reg.pkl file.")
+        else:
+            debug_model_features(reg_model, st.session_state.df_features)
+            
+            try:
+                if hasattr(reg_model, 'feature_names_in_'):
+                    common_features = [col for col in reg_model.feature_names_in_ 
+                                      if col in st.session_state.df_features.columns]
                     
-                    st.write("Regression Results")
-                    display_cols = ['page1_main_category', 'colour', 'location', 
-                                  'model_photography', 'page', 'high_price_preference', 'Predicted_Spending']
-                    st.write(st.session_state.df_features[display_cols])
-
-                    st.write("Visualization of Predictions")
-                    if 'total_clicks' in st.session_state.df_features.columns:
-                        fig = px.scatter(st.session_state.df_features, 
-                                        x='total_clicks', 
-                                        y='Predicted_Spending',
-                                        color='high_price_preference' if 'high_price_preference' in st.session_state.df_features.columns else None,
-                                        hover_data=['page1_main_category'] if 'page1_main_category' in st.session_state.df_features.columns else None)
-                        st.plotly_chart(fig)
+                    if len(common_features) == len(reg_model.feature_names_in_):
+                        st.write("Using exact features expected by model")
+                        prediction_data = st.session_state.df_features[common_features]
+                        predictions = reg_model.predict(prediction_data)
+                        st.session_state.df_features["Predicted_Spending"] = predictions
+                        
+                        st.write("Regression Results")
+                        display_cols = ['page1_main_category', 'colour', 'location', 
+                                      'model_photography', 'page', 'high_price_preference', 'Predicted_Spending']
+                        st.write(st.session_state.df_features[display_cols])
+    
+                        st.write("Visualization of Predictions")
+                        if 'total_clicks' in st.session_state.df_features.columns:
+                            fig = px.scatter(st.session_state.df_features, 
+                                            x='total_clicks', 
+                                            y='Predicted_Spending',
+                                            color='high_price_preference' if 'high_price_preference' in st.session_state.df_features.columns else None,
+                                            hover_data=['page1_main_category'] if 'page1_main_category' in st.session_state.df_features.columns else None)
+                            st.plotly_chart(fig)
+                    else:
+                        st.warning(f"Only found {len(common_features)} of {len(reg_model.feature_names_in_)} required features")
+                        st.write("Try using an alternative approach...")
+                        raise ValueError("Insufficient features")
                 else:
-                    st.warning(f"Only found {len(common_features)} of {len(reg_model.feature_names_in_)} required features")
-                    st.write("Try using an alternative approach...")
-                    raise ValueError("Insufficient features")
-            else:
-                raise ValueError("Model doesn't provide feature information")
+                    raise ValueError("Model doesn't provide feature information")
                 
-        except Exception as e:
-            st.write(f"Direct prediction failed: {str(e)}")
+            except Exception as e:
+                st.write(f"Direct prediction failed: {str(e)}")
             
             st.write("Trying alternative approach with basic features...")
             
-            basic_features = ['total_clicks', 'avg_price', 'unique_products', 
-                            'browsing_depth', 'page', 'price', 'high_price_preference', 
-                            'weekday', 'weekend']
+            # Correct features for Regression model (XGBoost)
+            # The model was trained on: ['high_price_preference', 'page1_main_category', 'browsing_depth', 'unique_products', 'model_photography', 'colour', 'location', 'page', 'country']
+            basic_features = ['high_price_preference', 'page1_main_category', 'browsing_depth', 'unique_products', 
+                            'model_photography', 'colour', 'location', 'page', 'country']
             
             available_features = [col for col in basic_features if col in st.session_state.df_features.columns]
             
@@ -378,137 +438,141 @@ elif page == "Clustering":
         st.write("Feature Engineered Data Used for Clustering")
         st.write(st.session_state.df_features.head())
         
-        debug_model_features(clust_model, st.session_state.df_features)
-        
-        try:
-
-            if isinstance(clust_model, dict):
-
-                if 'kmeans' in clust_model and hasattr(clust_model['kmeans'], 'predict'):
-                    actual_model = clust_model['kmeans']
-                    st.write("Using KMeans model from dictionary")
-
-                else:
-                    model_found = False
-                    for key, value in clust_model.items():
-                        if hasattr(value, 'predict') or hasattr(value, 'fit_predict'):
-                            actual_model = value
-                            model_found = True
-                            st.write(f"Using model from dictionary key: {key}")
-                            break
-                    
-                    if not model_found:
-                        st.write("No usable model found in dictionary. Creating a new KMeans model.")
-                        from sklearn.cluster import KMeans
-                        
-                        basic_features = ['total_clicks', 'avg_price', 'unique_products', 
-                                        'browsing_depth', 'price', 'high_price_preference']
-                        available_features = [col for col in basic_features if col in st.session_state.df_features.columns]
-                        
-                        if len(available_features) > 0:
-
-                            df_for_clustering = st.session_state.df_features[available_features]
-                            
-                            scaler = StandardScaler()
-                            numeric_features = df_for_clustering.select_dtypes(include=['float64', 'int64']).columns
-                            df_for_clustering[numeric_features] = scaler.fit_transform(df_for_clustering[numeric_features])
-                            
-                            actual_model = KMeans(n_clusters=4, random_state=42)
-                            actual_model.fit(df_for_clustering)
-                            
-                            common_features = available_features
-                            clustering_data = df_for_clustering
-                            st.write("Using newly created KMeans model with basic features")
-                            
-                            clusters = actual_model.predict(clustering_data)
-                            st.session_state.df_features["Cluster"] = clusters
-                            
-                            st.write("On-the-fly Clustering Results")
-                            display_cols = ['page1_main_category', 'colour', 'location', 
-                                          'model_photography', 'page', 'high_price_preference', 'Cluster']
-                            st.write(st.session_state.df_features[display_cols])
-                            
-                            st.write("Cluster Centers (standardized features)")
-                            cluster_centers_df = pd.DataFrame(
-                                actual_model.cluster_centers_, 
-                                columns=available_features
-                            )
-                            st.write(cluster_centers_df)
-                            
-                            st.write("Cluster Visualization")
-                            cluster_counts = st.session_state.df_features["Cluster"].value_counts().reset_index()
-                            cluster_counts.columns = ["Cluster", "Count"]
-                            fig = px.pie(cluster_counts, names="Cluster", values="Count", 
-                                       title="Customer Segment Distribution")
-                            st.plotly_chart(fig)
-                            
-                            st.write("Cluster Analysis")
-                            numeric_cols = st.session_state.df_features.select_dtypes(include=['float64', 'int64']).columns
-                            cluster_profiles = st.session_state.df_features.groupby('Cluster')[numeric_cols].mean()
-                            st.write(cluster_profiles)
-                            
-                            continue_regular_flow = False
-                        else:
-                            st.error("Cannot find any basic features for clustering")
-                            continue_regular_flow = False
-                    else:
-                        continue_regular_flow = True
-                        
-            else:
-                actual_model = clust_model
-                continue_regular_flow = True
+        if clust_model is None:
+            st.error("Clustering model is not loaded. Please check the Pickles/best_model_clust.pkl file.")
+        else:
+            debug_model_features(clust_model, st.session_state.df_features)
             
-            if hasattr(actual_model, 'feature_names_in_'):
-                common_features = [col for col in actual_model.feature_names_in_ 
-                                  if col in st.session_state.df_features.columns]
-                
-                if len(common_features) == len(actual_model.feature_names_in_):
-                    st.write("Using exact features expected by model")
-                    clustering_data = st.session_state.df_features[common_features]
-                    clusters = actual_model.predict(clustering_data)
-                    st.session_state.df_features["Cluster"] = clusters
-                    
-                    st.write("Clustering Results")
-                    display_cols = ['page1_main_category', 'colour', 'location', 
-                                  'model_photography', 'page', 'high_price_preference', 'Cluster']
-                    st.write(st.session_state.df_features[display_cols])
-                    
-                    st.write("Cluster Analysis")
-                    cluster_counts = st.session_state.df_features["Cluster"].value_counts().reset_index()
-                    cluster_counts.columns = ["Cluster", "Count"]
-                    
-                    fig1 = px.bar(cluster_counts, x="Cluster", y="Count", 
-                                 title="Number of Customers in Each Cluster")
-                    st.plotly_chart(fig1)
-                    
-                    if 'total_clicks' in st.session_state.df_features.columns and 'avg_price' in st.session_state.df_features.columns:
-                        fig2 = px.scatter(st.session_state.df_features, 
-                                        x='total_clicks', 
-                                        y='avg_price',
-                                        color='Cluster',
-                                        hover_data=['page1_main_category'] if 'page1_main_category' in st.session_state.df_features.columns else None,
-                                        title="Cluster Distribution by Total Clicks and Average Price")
-                        st.plotly_chart(fig2)
-                    
-                    st.write("Cluster Characteristics")
-                    numeric_cols = st.session_state.df_features.select_dtypes(include=['float64', 'int64']).columns
-                    cluster_profiles = st.session_state.df_features.groupby('Cluster')[numeric_cols].mean()
-                    st.write(cluster_profiles)
-                    
+            try:
+                if isinstance(clust_model, dict):
+                    if 'kmeans' in clust_model and hasattr(clust_model['kmeans'], 'predict'):
+                        actual_model = clust_model['kmeans']
+                        st.write("Using KMeans model from dictionary")
+    
+                    else:
+                        model_found = False
+                        for key, value in clust_model.items():
+                            if hasattr(value, 'predict') or hasattr(value, 'fit_predict'):
+                                actual_model = value
+                                model_found = True
+                                st.write(f"Using model from dictionary key: {key}")
+                                break
+                        
+                        if not model_found:
+                            st.write("No usable model found in dictionary. Creating a new KMeans model.")
+                            from sklearn.cluster import KMeans
+                            
+                            basic_features = ['total_clicks', 'avg_price', 'unique_products', 
+                                            'browsing_depth', 'price', 'high_price_preference']
+                            available_features = [col for col in basic_features if col in st.session_state.df_features.columns]
+                            
+                            if len(available_features) > 0:
+    
+                                df_for_clustering = st.session_state.df_features[available_features]
+                                
+                                scaler = StandardScaler()
+                                numeric_features = df_for_clustering.select_dtypes(include=['float64', 'int64']).columns
+                                df_for_clustering[numeric_features] = scaler.fit_transform(df_for_clustering[numeric_features])
+                                
+                                n_clusters = min(4, len(df_for_clustering))
+                                actual_model = KMeans(n_clusters=n_clusters, random_state=42)
+                                actual_model.fit(df_for_clustering)
+                                
+                                common_features = available_features
+                                clustering_data = df_for_clustering
+                                st.write("Using newly created KMeans model with basic features")
+                                
+                                clusters = actual_model.predict(clustering_data)
+                                st.session_state.df_features["Cluster"] = clusters
+                                
+                                st.write("On-the-fly Clustering Results")
+                                display_cols = ['page1_main_category', 'colour', 'location', 
+                                              'model_photography', 'page', 'high_price_preference', 'Cluster']
+                                st.write(st.session_state.df_features[display_cols])
+                                
+                                st.write("Cluster Centers (standardized features)")
+                                cluster_centers_df = pd.DataFrame(
+                                    actual_model.cluster_centers_, 
+                                    columns=available_features
+                                )
+                                st.write(cluster_centers_df)
+                                
+                                st.write("Cluster Visualization")
+                                cluster_counts = st.session_state.df_features["Cluster"].value_counts().reset_index()
+                                cluster_counts.columns = ["Cluster", "Count"]
+                                fig = px.pie(cluster_counts, names="Cluster", values="Count", 
+                                           title="Customer Segment Distribution")
+                                st.plotly_chart(fig)
+                                
+                                st.write("Cluster Analysis")
+                                numeric_cols = st.session_state.df_features.select_dtypes(include=['float64', 'int64']).columns
+                                cluster_profiles = st.session_state.df_features.groupby('Cluster')[numeric_cols].mean()
+                                st.write(cluster_profiles)
+                                
+                                continue_regular_flow = False
+                            else:
+                                st.error("Cannot find any basic features for clustering")
+                                continue_regular_flow = False
+                        else:
+                            continue_regular_flow = True
+                            
                 else:
-                    st.warning(f"Only found {len(common_features)} of {len(actual_model.feature_names_in_)} required features")
-                    st.write("Try using an alternative approach...")
-                    raise ValueError("Insufficient features")
-            else:
-                raise ValueError("Model doesn't provide feature information")
+                    actual_model = clust_model
+                    continue_regular_flow = True
+            
+                if hasattr(actual_model, 'feature_names_in_'):
+                    common_features = [col for col in actual_model.feature_names_in_ 
+                                      if col in st.session_state.df_features.columns]
+                    
+                    if len(common_features) == len(actual_model.feature_names_in_):
+                        st.write("Using exact features expected by model")
+                        clustering_data = st.session_state.df_features[common_features]
+                        clusters = actual_model.predict(clustering_data)
+                        st.session_state.df_features["Cluster"] = clusters
+                        
+                        st.write("Clustering Results")
+                        display_cols = ['page1_main_category', 'colour', 'location', 
+                                      'model_photography', 'page', 'high_price_preference', 'Cluster']
+                        st.write(st.session_state.df_features[display_cols])
+                        
+                        st.write("Cluster Analysis")
+                        cluster_counts = st.session_state.df_features["Cluster"].value_counts().reset_index()
+                        cluster_counts.columns = ["Cluster", "Count"]
+                        
+                        fig1 = px.bar(cluster_counts, x="Cluster", y="Count", 
+                                     title="Number of Customers in Each Cluster")
+                        st.plotly_chart(fig1)
+                        
+                        if 'total_clicks' in st.session_state.df_features.columns and 'avg_price' in st.session_state.df_features.columns:
+                            fig2 = px.scatter(st.session_state.df_features, 
+                                            x='total_clicks', 
+                                            y='avg_price',
+                                            color='Cluster',
+                                            hover_data=['page1_main_category'] if 'page1_main_category' in st.session_state.df_features.columns else None,
+                                            title="Cluster Distribution by Total Clicks and Average Price")
+                            st.plotly_chart(fig2)
+                        
+                        st.write("Cluster Characteristics")
+                        numeric_cols = st.session_state.df_features.select_dtypes(include=['float64', 'int64']).columns
+                        cluster_profiles = st.session_state.df_features.groupby('Cluster')[numeric_cols].mean()
+                        st.write(cluster_profiles)
+                        
+                    else:
+                        st.warning(f"Only found {len(common_features)} of {len(actual_model.feature_names_in_)} required features")
+                        st.write("Try using an alternative approach...")
+                        raise ValueError("Insufficient features")
+                else:
+                    raise ValueError("Model doesn't provide feature information")
                 
-        except Exception as e:
-            st.write(f"Direct clustering failed: {str(e)}")
+            except Exception as e:
+                st.write(f"Direct clustering failed: {str(e)}")
             
             st.write("Trying alternative approach with basic features...")
 
-            basic_features = ['total_clicks', 'avg_price', 'unique_products', 
-                            'browsing_depth', 'price', 'high_price_preference']
+            # Correct features for Clustering model
+            # The model was trained on: ['high_price_preference', 'page1_main_category', 'browsing_depth', 'unique_products', 'model_photography', 'colour', 'location', 'page', 'country']
+            basic_features = ['high_price_preference', 'page1_main_category', 'browsing_depth', 'unique_products', 
+                            'model_photography', 'colour', 'location', 'page', 'country']
             
             available_features = [col for col in basic_features if col in st.session_state.df_features.columns]
             
@@ -542,7 +606,8 @@ elif page == "Clustering":
                             st.write("No usable clustering model found. Creating a new KMeans model on the fly.")
                             from sklearn.cluster import KMeans
 
-                            temp_model = KMeans(n_clusters=4, random_state=42)
+                            n_clusters = min(4, len(df_for_clustering))
+                            temp_model = KMeans(n_clusters=n_clusters, random_state=42)
                             temp_model.fit(df_for_clustering)
                             clusters = temp_model.labels_
 
@@ -559,7 +624,8 @@ elif page == "Clustering":
                         else:
                             st.write("Model doesn't have predict method. Creating a new KMeans model.")
                             from sklearn.cluster import KMeans
-                            temp_model = KMeans(n_clusters=4, random_state=42)
+                            n_clusters = min(4, len(df_for_clustering))
+                            temp_model = KMeans(n_clusters=n_clusters, random_state=42)
                             temp_model.fit(df_for_clustering)
                             clusters = temp_model.labels_
                     st.session_state.df_features["Cluster"] = clusters

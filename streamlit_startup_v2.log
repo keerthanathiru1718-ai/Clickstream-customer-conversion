@@ -1,0 +1,20 @@
+
+  You can now view your Streamlit app in your browser.
+
+  URL: http://127.0.0.1:8502
+
+2026-01-27 13:32:57.661 Script compilation error
+Traceback (most recent call last):
+  File "C:\Users\Thiru\AppData\Local\Programs\Python\Python314\Lib\site-packages\streamlit\runtime\scriptrunner\script_runner.py", line 573, in _run_script
+    code = self._script_cache.get_bytecode(script_path)
+  File "C:\Users\Thiru\AppData\Local\Programs\Python\Python314\Lib\site-packages\streamlit\runtime\scriptrunner\script_cache.py", line 72, in get_bytecode
+    filebody = magic.add_magic(filebody, script_path)
+  File "C:\Users\Thiru\AppData\Local\Programs\Python\Python314\Lib\site-packages\streamlit\runtime\scriptrunner\magic.py", line 45, in add_magic
+    tree = ast.parse(code, script_path, "exec")
+  File "C:\Users\Thiru\AppData\Local\Programs\Python\Python314\Lib\ast.py", line 46, in parse
+    return compile(source, filename, mode, flags,
+                   _feature_version=feature_version, optimize=optimize)
+  File "c:\Users\Thiru\Desktop\customer_conversion\Clickstream-customer-conversion\Streamlit.py", line 260
+    except Exception as e:
+SyntaxError: expected 'except' or 'finally' block
+2026-01-27 13:32:57.665 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.

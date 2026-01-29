@@ -1,0 +1,11 @@
+WARNING: Package(s) not found: 
+Name: scikit-learn
+Version: 1.8.0
+Summary: A set of python modules for machine learning and data mining
+Home-page: https://scikit-learn.org
+Author: 
+Author-email: 
+License-Expression: BSD-3-Clause
+Location: C:\Users\Thiru\AppData\Local\Programs\Python\Python314\Lib\site-packages
+Requires: joblib, numpy, scipy, threadpoolctl
+Required-by: bayesian-optimization, mlflow
